@@ -3,8 +3,10 @@ title: AI Study Assistant
 emoji: 🎓
 colorFrom: blue
 colorTo: indigo
-sdk: docker
-app_port: 7860
+sdk: gradio
+sdk_version: 6.33.0
+python_version: "3.10"
+app_file: app.py
 pinned: false
 ---
 
