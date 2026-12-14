@@ -1,9 +1,7 @@
-.env
-.env.*
-!.env.example
 .venv/
+venv/
 __pycache__/
 *.py[cod]
+.env
+.streamlit/secrets.toml
 .ipynb_checkpoints/
-.pytest_cache/
-.DS_Store

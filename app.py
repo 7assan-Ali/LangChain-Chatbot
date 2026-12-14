@@ -1,7 +1,8 @@
 
 import os
+import uuid
 
-import gradio as gr
+import streamlit as st
 from dotenv import load_dotenv
 
 from langchain_groq import ChatGroq
@@ -10,24 +11,58 @@ from langchain_core.chat_history import InMemoryChatMessageHistory
 from langchain_core.runnables.history import RunnableWithMessageHistory
 
 
-# Load environment variables
+# =====================================================
+# 1. Streamlit Configuration
+# =====================================================
+
+st.set_page_config(
+    page_title="AI Study Assistant",
+    page_icon="🎓",
+    layout="centered"
+)
+
+st.title("🎓 AI Study Assistant")
+st.caption(
+    "Your personal AI tutor for Machine Learning, Deep Learning, "
+    "NLP, Computer Vision, and Generative AI."
+)
+
+
+# =====================================================
+# 2. Load Environment Variables
+# =====================================================
+
 load_dotenv()
 
 api_key = os.getenv("GROQ_API_KEY")
 
 if not api_key:
-    raise ValueError("GROQ_API_KEY is missing. Add it to the Space Secrets.")
+    try:
+        api_key = st.secrets["GROQ_API_KEY"]
+    except Exception:
+        api_key = None
+
+# =====================================================
+# 3. Initialize Groq LLM
+# =====================================================
+
+@st.cache_resource
+def initialize_llm():
+
+    return ChatGroq(
+        model="openai/gpt-oss-20b",
+        temperature=0.2,
+        api_key=api_key
+    )
 
 
-# Initialize Groq LLM
-llm = ChatGroq(
-    model="openai/gpt-oss-20b",
-    temperature=0.2,
-    api_key=api_key
-)
+llm = initialize_llm()
 
 
-# System Prompt
+# =====================================================
+# 4. System Prompt
+# =====================================================
+
 SYSTEM_PROMPT = """
 You are an expert AI Study Assistant and technical tutor.
 
@@ -70,7 +105,10 @@ Your goal is to help students build strong conceptual understanding.
 """
 
 
-# Prompt Template
+# =====================================================
+# 5. Prompt Template
+# =====================================================
+
 prompt_template = ChatPromptTemplate.from_messages([
     ("system", SYSTEM_PROMPT),
     ("placeholder", "{history}"),
@@ -78,14 +116,22 @@ prompt_template = ChatPromptTemplate.from_messages([
 ])
 
 
-# Create LangChain Chain
+# =====================================================
+# 6. Create LangChain Chain
+# =====================================================
+
 chatbot_chain = prompt_template | llm
 
 
-# Conversation Memory
+# =====================================================
+# 7. Conversation Memory
+# =====================================================
+
 store = {}
 
+
 def get_session_history(session_id: str):
+
     if session_id not in store:
         store[session_id] = InMemoryChatMessageHistory()
 
@@ -100,52 +146,121 @@ chatbot_with_memory = RunnableWithMessageHistory(
 )
 
 
-# Gradio Chat Function
-def gradio_chat(message, history, request: gr.Request):
+# =====================================================
+# 8. Streamlit Session State
+# =====================================================
 
-    session_id = request.session_hash
-    full_response = ""
+if "session_id" not in st.session_state:
+    st.session_state.session_id = str(uuid.uuid4())
 
-    for chunk in chatbot_with_memory.stream(
-        {"question": message},
-        config={"configurable": {"session_id": session_id}}
-    ):
-        content = chunk.content
-
-        if isinstance(content, str) and content.strip():
-            full_response += content
-            yield full_response
-
-        elif isinstance(content, list):
-            for item in content:
-                if isinstance(item, dict) and item.get("type") == "text":
-                    text_content = item.get("text", "")
-
-                    if text_content:
-                        full_response += text_content
-                        yield full_response
-
-    if not full_response:
-        yield "I couldn't generate a response. Please try again."
+if "messages" not in st.session_state:
+    st.session_state.messages = []
 
 
-# Gradio Interface
-demo = gr.ChatInterface(
-    fn=gradio_chat,
-    title="AI Study Assistant",
-    description=(
-        "Your personal AI tutor for Machine Learning, Deep Learning, "
-        "NLP, Computer Vision, and Generative AI."
-    ),
-    examples=[
+# =====================================================
+# 9. Display Previous Messages
+# =====================================================
+
+for message in st.session_state.messages:
+
+    with st.chat_message(message["role"]):
+        st.markdown(message["content"])
+
+
+# =====================================================
+# 10. Example Questions
+# =====================================================
+
+with st.sidebar:
+
+    st.header("💡 Example Questions")
+
+    examples = [
         "Explain Machine Learning with a practical example.",
         "What is the difference between CNN and RNN?",
         "Explain Gradient Descent mathematically.",
         "What is Retrieval-Augmented Generation (RAG)?"
     ]
-)
+
+    for example in examples:
+        if st.button(example, use_container_width=True):
+            st.session_state.pending_question = example
+            st.rerun()
+
+    if st.button("🗑️ Clear Conversation", use_container_width=True):
+
+        st.session_state.messages = []
+        st.session_state.session_id = str(uuid.uuid4())
+
+        st.rerun()
 
 
-if __name__ == "__main__":
-    demo.queue()
-    demo.launch(server_name="0.0.0.0", server_port=7860)
+# =====================================================
+# 11. Chat Input
+# =====================================================
+
+prompt = st.chat_input("Ask me anything about AI and Computer Science...")
+
+if "pending_question" in st.session_state:
+    prompt = st.session_state.pop("pending_question")
+
+
+# =====================================================
+# 12. Generate Response with Streaming
+# =====================================================
+
+if prompt:
+
+    st.session_state.messages.append({
+        "role": "user",
+        "content": prompt
+    })
+
+    with st.chat_message("user"):
+        st.markdown(prompt)
+
+    with st.chat_message("assistant"):
+
+        response_placeholder = st.empty()
+        full_response = ""
+
+        try:
+
+            for chunk in chatbot_with_memory.stream(
+                {"question": prompt},
+                config={
+                    "configurable": {
+                        "session_id": st.session_state.session_id
+                    }
+                }
+            ):
+
+                content = chunk.content
+
+                if isinstance(content, str):
+                    full_response += content
+
+                elif isinstance(content, list):
+
+                    for item in content:
+
+                        if isinstance(item, dict) and item.get("type") == "text":
+                            full_response += item.get("text", "")
+
+                response_placeholder.markdown(
+                    full_response + "▌"
+                )
+
+            if not full_response:
+                full_response = "I couldn't generate a response. Please try again."
+
+            response_placeholder.markdown(full_response)
+
+            st.session_state.messages.append({
+                "role": "assistant",
+                "content": full_response
+            })
+
+        except Exception as e:
+
+            st.error(f"An error occurred: {str(e)}")
